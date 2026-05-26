@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOK_SOURCE="${HOOK_SOURCE:-$SCRIPT_DIR/codex-turn-ended-sound-portable}"
+REMOTE_HOOK='~/.codex/bin/codex-turn-ended-sound'
+
+install_local() {
+  mkdir -p "$HOME/.codex/bin" "$HOME/.codex/log"
+  cp "$HOOK_SOURCE" "$HOME/.codex/bin/codex-turn-ended-sound"
+  chmod +x "$HOME/.codex/bin/codex-turn-ended-sound"
+  touch "$HOME/.codex/config.toml"
+  perl -0pi.bak-turn-ended-sound -e '
+    my $notify = qq{notify = ["$ENV{HOME}/.codex/bin/codex-turn-ended-sound", "turn-ended"]\n\n};
+    s/^\s*notify\s*=.*\n//mg;
+    s/\A((?:(?!^\[).*(?:\n|\z))*)/$1$notify/m;
+  ' "$HOME/.codex/config.toml"
+}
+
+install_remote() {
+  local host="$1"
+  printf 'Installing Codex turn-ended sound hook on %s...\n' "$host" >&2
+
+  ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" 'mkdir -p ~/.codex/bin ~/.codex/log'
+  scp -q "$HOOK_SOURCE" "$host:$REMOTE_HOOK"
+  ssh -o BatchMode=yes -o ConnectTimeout=8 "$host" '
+    set -eu
+    chmod +x ~/.codex/bin/codex-turn-ended-sound
+    mkdir -p ~/.codex
+    touch ~/.codex/config.toml
+    perl -0pi.bak-turn-ended-sound -e '"'"'
+      my $notify = qq{notify = ["$ENV{HOME}/.codex/bin/codex-turn-ended-sound", "turn-ended"]\n\n};
+      s/^\s*notify\s*=.*\n//mg;
+      s/\A((?:(?!^\[).*(?:\n|\z))*)/$1$notify/m;
+    '"'"' ~/.codex/config.toml
+    ~/.codex/bin/codex-turn-ended-sound --test || true
+    tail -1 ~/.codex/log/codex-turn-ended-sound.log 2>/dev/null || true
+  '
+}
+
+usage() {
+  printf 'Usage: %s [--local] [ssh-host ...]\n' "$0" >&2
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ "${1:-}" == "--local" || "$#" -eq 0 ]]; then
+  install_local
+fi
+
+if [[ "$#" -gt 0 ]]; then
+  for host in "$@"; do
+    [[ "$host" == "--local" ]] && continue
+    install_remote "$host"
+  done
+fi

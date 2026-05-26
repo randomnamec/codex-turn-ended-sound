@@ -1,0 +1,8 @@
+interface:
+  display_name: "Codex Turn Sound"
+  short_description: "Install and debug Codex turn-ended sound hooks"
+  brand_color: "#0F766E"
+  default_prompt: "Use $codex-turn-ended-sound to install a turn-ended sound hook locally and on my SSH Codex servers."
+
+policy:
+  allow_implicit_invocation: true

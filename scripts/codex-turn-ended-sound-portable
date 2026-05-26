@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -u
+
+CONFIG_FILE="${CODEX_SOUND_HOOK_CONFIG:-$HOME/.codex/codex-sound-hook.conf}"
+LOG_FILE="${CODEX_SOUND_HOOK_LOG:-$HOME/.codex/log/codex-turn-ended-sound.log}"
+
+log_event() {
+  mkdir -p "$(dirname "$LOG_FILE")"
+  printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S %z')" "$*" >> "$LOG_FILE"
+}
+
+expand_path() {
+  local path="$1"
+  case "$path" in
+    "~") printf '%s\n' "$HOME" ;;
+    "~/"*) printf '%s\n' "$HOME/${path#~/}" ;;
+    *) printf '%s\n' "$path" ;;
+  esac
+}
+
+sound_path_from_choice() {
+  local choice="$1"
+  local expanded
+  expanded="$(expand_path "$choice")"
+
+  if [[ -f "$expanded" ]]; then
+    printf '%s\n' "$expanded"
+    return 0
+  fi
+
+  if [[ "$choice" != *.* ]]; then
+    for dir in "$HOME/Library/Sounds" "/Library/Sounds" "/System/Library/Sounds" \
+      "/usr/share/sounds/freedesktop/stereo" "/usr/share/sounds"; do
+      for ext in aiff wav mp3 m4a caf oga ogg; do
+        if [[ -f "$dir/$choice.$ext" ]]; then
+          printf '%s\n' "$dir/$choice.$ext"
+          return 0
+        fi
+      done
+    done
+  fi
+
+  return 1
+}
+
+selected_sound() {
+  local choice=""
+
+  if [[ -f "$CONFIG_FILE" ]]; then
+    choice="$(sed -n 's/^sound *= *//p' "$CONFIG_FILE" | tail -n 1)"
+  fi
+
+  if [[ -n "${CODEX_DONE_SOUND:-}" ]]; then
+    choice="$CODEX_DONE_SOUND"
+  fi
+
+  if [[ -n "$choice" ]]; then
+    sound_path_from_choice "$choice" && return 0
+  fi
+
+  sound_path_from_choice "$HOME/Library/Sounds/codex-notification.wav" \
+    || sound_path_from_choice "/System/Library/Sounds/Ping.aiff" \
+    || sound_path_from_choice "/System/Library/Sounds/Glass.aiff" \
+    || sound_path_from_choice "complete" \
+    || sound_path_from_choice "bell"
+}
+
+play_sound() {
+  local os sound
+  os="$(uname -s 2>/dev/null || printf unknown)"
+  sound="$(selected_sound 2>/dev/null || true)"
+
+  log_event "invoked os=$os sound=${sound:-none} args=$* cwd=$(pwd)"
+
+  if [[ "$os" == "Darwin" ]]; then
+    if [[ -n "$sound" ]] && command -v afplay >/dev/null 2>&1; then
+      afplay "$sound" >/dev/null 2>>"$LOG_FILE" &
+      return 0
+    fi
+    if command -v osascript >/dev/null 2>&1; then
+      osascript -e 'beep 1' >/dev/null 2>>"$LOG_FILE" &
+      return 0
+    fi
+  fi
+
+  if [[ -n "$sound" ]] && command -v paplay >/dev/null 2>&1; then
+    paplay "$sound" >/dev/null 2>>"$LOG_FILE" &
+    return 0
+  fi
+
+  if [[ -n "$sound" ]] && command -v aplay >/dev/null 2>&1; then
+    aplay "$sound" >/dev/null 2>>"$LOG_FILE" &
+    return 0
+  fi
+
+  if [[ -n "$sound" ]] && command -v canberra-gtk-play >/dev/null 2>&1; then
+    canberra-gtk-play -f "$sound" >/dev/null 2>>"$LOG_FILE" &
+    return 0
+  fi
+
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send "Codex" "Turn ended" >/dev/null 2>>"$LOG_FILE" &
+  fi
+
+  printf '\a' >/dev/tty 2>/dev/null || true
+}
+
+case "${1:-}" in
+  --current)
+    selected_sound
+    exit 0
+    ;;
+  --test)
+    play_sound "$@"
+    exit 0
+    ;;
+esac
+
+play_sound "$@"
+exit 0
